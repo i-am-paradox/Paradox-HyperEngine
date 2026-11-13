@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paradox-hyperengine"
+version = "1.0.0"
+authors = [
+  { name = "i-am-paradox" }
+]
+description = "Industrial-Grade High-Concurrency Multi-Segmented Download Engine with Native Hardware Acceleration & Pure-Python Fallback"
+readme = "README.md"
+requires-python = ">=3.9"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Topic :: Internet :: WWW/HTTP",
+    "Topic :: System :: Networking",
+]
+dependencies = [
+    "requests>=2.28.0"
+]
+
+[project.scripts]
+hyperengine = "hyper_engine.cli:main"
