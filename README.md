@@ -2,7 +2,8 @@
 
 > **Industrial-Grade High-Concurrency Multi-Segmented Download Engine with Native Hardware Acceleration & Pure-Python Fallback.**
 
-[![Python](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/)
+[![CI](https://github.com/i-am-paradox/Paradox-HyperEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/i-am-paradox/Paradox-HyperEngine/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-blue.svg)](https://www.python.org/)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Engine](https://img.shields.io/badge/engine-Multi--Segmented-orange.svg)]()
 [![Quality](https://img.shields.io/badge/quality-production--grade-purple.svg)]()
