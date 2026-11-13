@@ -3,14 +3,16 @@ Pure-Python Parallel Segmented Fallback Engine
 Multi-threaded HTTP Range request chunk worker with atomic assembly.
 """
 
-import os
-import time
-import requests
 import threading
+import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Optional, Callable, List, Tuple
+
+import requests
+
 from .utils import probe_http_resource
+
 
 class FallbackBackend:
     """Pure-Python multi-connection downloader using HTTP Range requests."""
@@ -24,8 +26,8 @@ class FallbackBackend:
         url: str,
         dest_path: Path,
         connections: int = 8,
-        on_progress: Optional[Callable[[int, int, float], None]] = None,
-        headers: Optional[dict] = None,
+        on_progress: Callable[[int, int, float], None] | None = None,
+        headers: dict | None = None,
         timeout_sec: int = 600,
     ) -> bool:
         dest_path = Path(dest_path).resolve()
@@ -33,22 +35,35 @@ class FallbackBackend:
         part_path = dest_path.with_suffix(dest_path.suffix + ".hyperpart")
 
         # Probe resource capabilities
-        content_length, supports_ranges, final_url = probe_http_resource(url, custom_headers=headers)
+        content_length, supports_ranges, final_url = probe_http_resource(
+            url, custom_headers=headers
+        )
 
         if not supports_ranges or content_length <= 1024 * 1024 or connections <= 1:
             # Single-stream fallback
-            return self._download_single_stream(final_url, dest_path, part_path, headers, on_progress, timeout_sec)
+            return self._download_single_stream(
+                final_url, dest_path, part_path, headers, on_progress, timeout_sec
+            )
 
-        return self._download_segmented(final_url, dest_path, part_path, content_length, connections, headers, on_progress, timeout_sec)
+        return self._download_segmented(
+            final_url,
+            dest_path,
+            part_path,
+            content_length,
+            connections,
+            headers,
+            on_progress,
+            timeout_sec,
+        )
 
     def _download_single_stream(
         self,
         url: str,
         dest_path: Path,
         part_path: Path,
-        headers: Optional[dict],
-        on_progress: Optional[Callable[[int, int, float], None]],
-        timeout_sec: int
+        headers: dict | None,
+        on_progress: Callable[[int, int, float], None] | None,
+        timeout_sec: int,
     ) -> bool:
         req_headers = {"User-Agent": "Mozilla/5.0 (compatible; Paradox-HyperEngine/1.0)"}
         if headers:
@@ -76,8 +91,10 @@ class FallbackBackend:
             return False
         except Exception:
             if part_path.exists():
-                try: part_path.unlink()
-                except Exception: pass
+                try:
+                    part_path.unlink()
+                except Exception:
+                    pass
             return False
 
     def _download_segmented(
@@ -87,13 +104,13 @@ class FallbackBackend:
         part_path: Path,
         total_size: int,
         num_chunks: int,
-        headers: Optional[dict],
-        on_progress: Optional[Callable[[int, int, float], None]],
-        timeout_sec: int
+        headers: dict | None,
+        on_progress: Callable[[int, int, float], None] | None,
+        timeout_sec: int,
     ) -> bool:
         num_chunks = max(2, min(num_chunks, 16))
         chunk_size = total_size // num_chunks
-        ranges: List[Tuple[int, int, int]] = []
+        ranges: list[tuple[int, int, int]] = []
 
         for i in range(num_chunks):
             start = i * chunk_size
@@ -127,7 +144,9 @@ class FallbackBackend:
                 if failed:
                     return False
                 try:
-                    with requests.get(url, headers=req_headers, stream=True, timeout=timeout_sec) as r:
+                    with requests.get(
+                        url, headers=req_headers, stream=True, timeout=timeout_sec
+                    ) as r:
                         if r.status_code not in (200, 206):
                             time.sleep(1)
                             continue
@@ -146,7 +165,9 @@ class FallbackBackend:
                                 downloaded_bytes += chunk_len
                                 if on_progress:
                                     elapsed = max(0.001, time.time() - start_time)
-                                    on_progress(downloaded_bytes, total_size, downloaded_bytes / elapsed)
+                                    on_progress(
+                                        downloaded_bytes, total_size, downloaded_bytes / elapsed
+                                    )
                         return True
                 except Exception:
                     time.sleep(1.5 * (attempt + 1))
@@ -157,11 +178,18 @@ class FallbackBackend:
             futures = [executor.submit(_fetch_range, idx, s, e) for idx, s, e in ranges]
             results = [f.result() for f in as_completed(futures)]
 
-        if all(results) and not failed and part_path.exists() and part_path.stat().st_size == total_size:
+        if (
+            all(results)
+            and not failed
+            and part_path.exists()
+            and part_path.stat().st_size == total_size
+        ):
             part_path.replace(dest_path)
             return True
         else:
             if part_path.exists():
-                try: part_path.unlink()
-                except Exception: pass
+                try:
+                    part_path.unlink()
+                except Exception:
+                    pass
             return False

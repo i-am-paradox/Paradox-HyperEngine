@@ -2,12 +2,13 @@
 Paradox-HyperEngine Utility Helpers
 """
 
+import hashlib
 import os
 import shutil
-import hashlib
-import requests
 from pathlib import Path
-from typing import Optional, Tuple
+
+import requests
+
 
 def format_bytes(size_bytes: float) -> str:
     """Formats bytes into human-readable representation."""
@@ -21,11 +22,13 @@ def format_bytes(size_bytes: float) -> str:
         unit_idx += 1
     return f"{val:.2f} {units[unit_idx]}"
 
+
 def format_speed(bytes_per_sec: float) -> str:
     """Formats transfer speed into human-readable string."""
     return f"{format_bytes(bytes_per_sec)}/s"
 
-def resolve_aria2c_binary() -> Optional[str]:
+
+def resolve_aria2c_binary() -> str | None:
     """Finds aria2c binary in system PATH or common paths."""
     found = shutil.which("aria2c")
     if found:
@@ -42,7 +45,10 @@ def resolve_aria2c_binary() -> Optional[str]:
             return c
     return None
 
-def probe_http_resource(url: str, timeout: float = 10.0, custom_headers: Optional[dict] = None) -> Tuple[int, bool, str]:
+
+def probe_http_resource(
+    url: str, timeout: float = 10.0, custom_headers: dict | None = None
+) -> tuple[int, bool, str]:
     """
     Probes remote URL using HTTP HEAD.
     Returns: (content_length, supports_ranges, final_url)
@@ -56,7 +62,9 @@ def probe_http_resource(url: str, timeout: float = 10.0, custom_headers: Optiona
         if r.status_code >= 400:
             # Fallback to range GET if HEAD is forbidden/ignored by server
             headers["Range"] = "bytes=0-0"
-            r = requests.get(url, headers=headers, stream=True, allow_redirects=True, timeout=timeout)
+            r = requests.get(
+                url, headers=headers, stream=True, allow_redirects=True, timeout=timeout
+            )
 
         content_length = int(r.headers.get("Content-Length", 0))
         # If Content-Range is present, extract total size
@@ -67,10 +75,13 @@ def probe_http_resource(url: str, timeout: float = 10.0, custom_headers: Optiona
                 if total_part.isdigit():
                     content_length = int(total_part)
 
-        accept_ranges = r.headers.get("Accept-Ranges", "").lower() == "bytes" or "Content-Range" in r.headers
+        accept_ranges = (
+            r.headers.get("Accept-Ranges", "").lower() == "bytes" or "Content-Range" in r.headers
+        )
         return content_length, accept_ranges, r.url
     except Exception:
         return 0, False, url
+
 
 def compute_sha256(filepath: Path, chunk_size: int = 1024 * 1024) -> str:
     """Computes SHA-256 hash of a local file."""

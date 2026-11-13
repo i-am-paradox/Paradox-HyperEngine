@@ -4,16 +4,17 @@ Aria2c Accelerated Multi-Segment Native Controller
 
 import os
 import subprocess
-import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Optional, Callable
+
 from .utils import resolve_aria2c_binary
+
 
 class AriaBackend:
     """Controls the native aria2c multi-connection binary."""
 
-    def __init__(self, aria_bin: Optional[str] = None):
+    def __init__(self, aria_bin: str | None = None):
         self.aria_bin = aria_bin or resolve_aria2c_binary()
 
     def is_available(self) -> bool:
@@ -26,8 +27,8 @@ class AriaBackend:
         connections: int = 16,
         split: int = 16,
         min_split_size: str = "1M",
-        on_progress: Optional[Callable[[int, int, float], None]] = None,
-        headers: Optional[dict] = None,
+        on_progress: Callable[[int, int, float], None] | None = None,
+        headers: dict | None = None,
         timeout_sec: int = 600,
     ) -> bool:
         """
@@ -71,12 +72,7 @@ class AriaBackend:
         cmd.append(url)
 
         start_time = time.time()
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True
-        )
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
         try:
             _, stderr = proc.communicate(timeout=timeout_sec)

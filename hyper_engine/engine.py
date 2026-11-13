@@ -2,13 +2,14 @@
 Core HyperEngine Unified API Interface
 """
 
-import os
-from pathlib import Path
-from typing import Optional, Callable, List, Dict, Union
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
 from .aria_backend import AriaBackend
 from .fallback_backend import FallbackBackend
-from .utils import compute_sha256, resolve_aria2c_binary
+from .utils import compute_sha256
+
 
 class HyperEngine:
     """
@@ -17,15 +18,13 @@ class HyperEngine:
     """
 
     def __init__(
-        self,
-        prefer_native: bool = True,
-        max_connections: int = 16,
-        aria_bin: Optional[str] = None
+        self, prefer_native: bool = True, max_connections: int = 16, aria_bin: str | None = None
     ):
         self.prefer_native = prefer_native
         self.max_connections = max_connections
         self.aria = AriaBackend(aria_bin=aria_bin)
         self.fallback = FallbackBackend()
+        self.last_used_backend: str | None = None
 
     @property
     def has_native_acceleration(self) -> bool:
@@ -35,11 +34,11 @@ class HyperEngine:
     def download(
         self,
         url: str,
-        dest: Union[str, Path],
-        sha256: Optional[str] = None,
-        connections: Optional[int] = None,
-        headers: Optional[Dict[str, str]] = None,
-        on_progress: Optional[Callable[[int, int, float], None]] = None,
+        dest: str | Path,
+        sha256: str | None = None,
+        connections: int | None = None,
+        headers: dict[str, str] | None = None,
+        on_progress: Callable[[int, int, float], None] | None = None,
         timeout_sec: int = 600,
     ) -> Path:
         """
@@ -100,21 +99,22 @@ class HyperEngine:
                     f"Checksum mismatch for {dest_path.name}! Expected: {sha256}, Got: {computed}"
                 )
 
+        self.last_used_backend = used_backend
         return dest_path
 
     def download_batch(
         self,
-        urls: List[str],
-        dest_dir: Union[str, Path],
+        urls: list[str],
+        dest_dir: str | Path,
         max_concurrency: int = 4,
-        on_item_complete: Optional[Callable[[str, Path, bool], None]] = None
-    ) -> Dict[str, Optional[Path]]:
+        on_item_complete: Callable[[str, Path, bool], None] | None = None,
+    ) -> dict[str, Path | None]:
         """
         Downloads a batch of URLs concurrently with bounded queue management.
         """
         out_dir = Path(dest_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
-        results: Dict[str, Optional[Path]] = {}
+        results: dict[str, Path | None] = {}
 
         def _worker(u: str):
             try:

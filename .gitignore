@@ -21,3 +21,7 @@ temp/
 *.tmp
 *.aria2
 .DS_Store
+.coverage
+htmlcov/
+.ruff_cache/
+

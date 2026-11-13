@@ -99,7 +99,7 @@ from hyper_engine import download
 saved_path = download(
     url="https://speed.cloudflare.com/__down?bytes=104857600",
     dest="./cloudflare_100mb.bin",
-    connections=16
+    connections=16,
 )
 print(f"Downloaded to: {saved_path}")
 ```
@@ -110,14 +110,17 @@ from hyper_engine import HyperEngine, format_bytes, format_speed
 
 engine = HyperEngine(prefer_native=True, max_connections=16)
 
+
 def on_progress(downloaded, total, speed):
     pct = (downloaded / total * 100) if total > 0 else 0
-    print(f"\rProgress: {pct:.1f}% ({format_bytes(downloaded)}/{format_bytes(total)}) @ {format_speed(speed)}", end="")
+    print(
+        f"\rProgress: {pct:.1f}% ({format_bytes(downloaded)}/{format_bytes(total)}) @ {format_speed(speed)}",
+        end="",
+    )
+
 
 saved = engine.download(
-    url="https://example.com/video.mp4",
-    dest="./video.mp4",
-    on_progress=on_progress
+    url="https://example.com/video.mp4", dest="./video.mp4", on_progress=on_progress
 )
 ```
 
