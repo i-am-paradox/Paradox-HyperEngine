@@ -46,8 +46,13 @@ def print_progress_bar(current: int, total: int, speed_bps: float, length: int =
 
 
 def cmd_download(args):
+    if args.connections < 1:
+        print("\033[1;31m[-] --connections must be >= 1\033[0m")
+        sys.exit(2)
+
     print(BANNER)
-    engine = HyperEngine(max_connections=args.connections)
+    verify_ssl = not getattr(args, "insecure", False)
+    engine = HyperEngine(max_connections=args.connections, verify_ssl=verify_ssl)
     backend_name = (
         "Hardware-Accelerated aria2c"
         if engine.has_native_acceleration
@@ -66,7 +71,11 @@ def cmd_download(args):
             print_progress_bar(cur, tot, spd)
 
         saved = engine.download(
-            args.url, dest=dest, sha256=args.sha256, connections=args.connections, on_progress=_cb
+            args.url,
+            dest=args.output or Path.cwd(),
+            sha256=args.sha256,
+            connections=args.connections,
+            on_progress=_cb,
         )
         print("\n\n\033[1;32m[✓] Download Completed Successfully!\033[0m")
         print(f"📁 Output File: {saved} ({format_bytes(saved.stat().st_size)})")
@@ -77,6 +86,10 @@ def cmd_download(args):
 
 
 def cmd_batch(args):
+    if args.concurrency < 1 or getattr(args, "connections", 16) < 1:
+        print("\033[1;31m[-] --concurrency and --connections must be >= 1\033[0m")
+        sys.exit(2)
+
     print(BANNER)
     urls_file = Path(args.file)
     if not urls_file.exists():
@@ -92,7 +105,9 @@ def cmd_batch(args):
     out_dir = Path(args.dir)
     print(f"[*] Target Directory: {out_dir}")
 
-    engine = HyperEngine()
+    verify_ssl = not getattr(args, "insecure", False)
+    connections = getattr(args, "connections", 16)
+    engine = HyperEngine(max_connections=connections, verify_ssl=verify_ssl)
 
     def _item_done(u, p, ok):
         status = "\033[1;32mSUCCESS\033[0m" if ok else "\033[1;31mFAILED\033[0m"
@@ -100,10 +115,17 @@ def cmd_batch(args):
         print(f" [{status}] {fname} ⬅️ {u[:60]}")
 
     results = engine.download_batch(
-        urls, dest_dir=out_dir, max_concurrency=args.concurrency, on_item_complete=_item_done
+        urls,
+        dest_dir=out_dir,
+        max_concurrency=args.concurrency,
+        on_item_complete=_item_done,
+        connections=connections,
+        verify_ssl=verify_ssl,
     )
     succeeded = sum(1 for p in results.values() if p is not None)
-    print(f"\n[✓] Batch Completed: {succeeded}/{len(urls)} files downloaded.")
+    print(f"\n[✓] Batch Completed: {succeeded}/{len(results)} files downloaded.")
+    if succeeded < len(results):
+        sys.exit(1)
 
 
 def cmd_doctor(args):
@@ -141,6 +163,9 @@ def main():
         "-c", "--connections", type=int, default=16, help="Parallel connection chunks (default: 16)"
     )
     p_dl.add_argument("--sha256", help="Optional SHA-256 hash to verify against")
+    p_dl.add_argument(
+        "--insecure", action="store_true", help="Disable TLS certificate verification"
+    )
     p_dl.set_defaults(func=cmd_download)
 
     # Batch
@@ -148,6 +173,12 @@ def main():
     p_batch.add_argument("file", help="File containing URLs (one per line)")
     p_batch.add_argument("-d", "--dir", default="./downloads", help="Output directory")
     p_batch.add_argument("-j", "--concurrency", type=int, default=4, help="Concurrent downloads")
+    p_batch.add_argument(
+        "-c", "--connections", type=int, default=16, help="Parallel connection chunks (default: 16)"
+    )
+    p_batch.add_argument(
+        "--insecure", action="store_true", help="Disable TLS certificate verification"
+    )
     p_batch.set_defaults(func=cmd_batch)
 
     # Doctor

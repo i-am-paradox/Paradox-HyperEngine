@@ -30,6 +30,7 @@ class AriaBackend:
         on_progress: Callable[[int, int, float], None] | None = None,
         headers: dict | None = None,
         timeout_sec: int = 600,
+        verify_ssl: bool = True,
     ) -> bool:
         """
         Executes aria2c download with maximum hardware acceleration.
@@ -41,13 +42,15 @@ class AriaBackend:
         dest_dir = dest_path.parent
         dest_dir.mkdir(parents=True, exist_ok=True)
         filename = dest_path.name
+        clamped_conns = max(1, min(int(connections), 16))
+        clamped_split = max(1, min(int(split), 16))
 
         cmd = [
             self.aria_bin,
             f"--dir={dest_dir}",
             f"--out={filename}",
-            f"-x{connections}",
-            f"-s{split}",
+            f"-x{clamped_conns}",
+            f"-s{clamped_split}",
             f"-k{min_split_size}",
             "--file-allocation=none",
             "--disk-cache=64M",
@@ -58,7 +61,7 @@ class AriaBackend:
             "--summary-interval=1",
             "--show-console-readout=false",
             "--stderr=true",
-            "--check-certificate=false",
+            f"--check-certificate={'true' if verify_ssl else 'false'}",
             "--connect-timeout=15",
             "--timeout=30",
             "--max-tries=5",
@@ -67,6 +70,8 @@ class AriaBackend:
 
         if headers:
             for k, v in headers.items():
+                if "\r" in str(k) or "\n" in str(k) or "\r" in str(v) or "\n" in str(v):
+                    raise ValueError(f"Invalid header contains newline characters: {k!r}")
                 cmd.append(f"--header={k}: {v}")
 
         cmd.append(url)

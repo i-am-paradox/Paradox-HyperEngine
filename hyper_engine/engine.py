@@ -2,13 +2,40 @@
 Core HyperEngine Unified API Interface
 """
 
+import os
+import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 
 from .aria_backend import AriaBackend
 from .fallback_backend import FallbackBackend
 from .utils import compute_sha256
+
+
+def _filename_from_url(url: str) -> str:
+    """Extracts a sanitized single-segment filename from a URL."""
+    parsed = urlparse(url)
+    raw_name = unquote(parsed.path.rstrip("/").split("/")[-1]) if parsed.path else ""
+    safe_name = Path(raw_name).name if raw_name else ""
+    if not safe_name or safe_name in (".", ".."):
+        return "download.file"
+    return safe_name
+
+
+def _unique_dest_path(out_dir: Path, filename: str, used_names: set[str]) -> Path:
+    """Returns a non-colliding Path inside out_dir for batch downloads."""
+    candidate = filename
+    if candidate in used_names:
+        stem = Path(filename).stem
+        suffix = Path(filename).suffix
+        idx = 2
+        while f"{stem}_{idx}{suffix}" in used_names:
+            idx += 1
+        candidate = f"{stem}_{idx}{suffix}"
+    used_names.add(candidate)
+    return out_dir / candidate
 
 
 class HyperEngine:
@@ -18,12 +45,20 @@ class HyperEngine:
     """
 
     def __init__(
-        self, prefer_native: bool = True, max_connections: int = 16, aria_bin: str | None = None
+        self,
+        prefer_native: bool = True,
+        max_connections: int = 16,
+        aria_bin: str | None = None,
+        verify_ssl: bool = True,
     ):
+        if max_connections < 1:
+            raise ValueError("max_connections must be >= 1")
         self.prefer_native = prefer_native
         self.max_connections = max_connections
+        self.verify_ssl = verify_ssl
         self.aria = AriaBackend(aria_bin=aria_bin)
         self.fallback = FallbackBackend()
+        self._state_lock = threading.Lock()
         self.last_used_backend: str | None = None
 
     @property
@@ -40,20 +75,24 @@ class HyperEngine:
         headers: dict[str, str] | None = None,
         on_progress: Callable[[int, int, float], None] | None = None,
         timeout_sec: int = 600,
+        verify_ssl: bool | None = None,
     ) -> Path:
         """
         Downloads a single URL with maximum acceleration.
         Returns the resolved Path of the downloaded file.
         Raises RuntimeError on failure.
         """
+        raw_dest = str(dest)
+        is_dir_target = raw_dest.endswith(("/", os.sep)) or Path(dest).is_dir()
         dest_path = Path(dest).resolve()
-        if dest_path.is_dir():
-            # Extract filename from URL
-            fname = url.split("?")[0].rstrip("/").split("/")[-1] or "download.file"
-            dest_path = dest_path / fname
+        if is_dir_target:
+            dest_path = dest_path / _filename_from_url(url)
 
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        active_conns = connections or self.max_connections
+        active_conns = self.max_connections if connections is None else connections
+        if active_conns < 1:
+            raise ValueError("connections must be >= 1")
+        use_ssl = self.verify_ssl if verify_ssl is None else verify_ssl
 
         success = False
         used_backend = "none"
@@ -68,6 +107,7 @@ class HyperEngine:
                     on_progress=on_progress,
                     headers=headers,
                     timeout_sec=timeout_sec,
+                    verify_ssl=use_ssl,
                 )
                 if success:
                     used_backend = "aria2c_native"
@@ -83,6 +123,7 @@ class HyperEngine:
                 on_progress=on_progress,
                 headers=headers,
                 timeout_sec=timeout_sec,
+                verify_ssl=use_ssl,
             )
             if success:
                 used_backend = "python_segmented_fallback"
@@ -99,7 +140,8 @@ class HyperEngine:
                     f"Checksum mismatch for {dest_path.name}! Expected: {sha256}, Got: {computed}"
                 )
 
-        self.last_used_backend = used_backend
+        with self._state_lock:
+            self.last_used_backend = used_backend
         return dest_path
 
     def download_batch(
@@ -107,18 +149,27 @@ class HyperEngine:
         urls: list[str],
         dest_dir: str | Path,
         max_concurrency: int = 4,
-        on_item_complete: Callable[[str, Path, bool], None] | None = None,
+        on_item_complete: Callable[[str, Path | None, bool], None] | None = None,
+        connections: int | None = None,
+        verify_ssl: bool | None = None,
     ) -> dict[str, Path | None]:
         """
         Downloads a batch of URLs concurrently with bounded queue management.
         """
+        if max_concurrency < 1:
+            raise ValueError("max_concurrency must be >= 1")
         out_dir = Path(dest_dir).resolve()
         out_dir.mkdir(parents=True, exist_ok=True)
         results: dict[str, Path | None] = {}
 
-        def _worker(u: str):
+        used_names: set[str] = set()
+        targets = [
+            (url, _unique_dest_path(out_dir, _filename_from_url(url), used_names)) for url in urls
+        ]
+
+        def _worker(u: str, target_path: Path):
             try:
-                path = self.download(u, out_dir)
+                path = self.download(u, target_path, connections=connections, verify_ssl=verify_ssl)
                 if on_item_complete:
                     on_item_complete(u, path, True)
                 return u, path
@@ -128,7 +179,7 @@ class HyperEngine:
                 return u, None
 
         with ThreadPoolExecutor(max_workers=max_concurrency) as executor:
-            futures = [executor.submit(_worker, url) for url in urls]
+            futures = [executor.submit(_worker, url, target_path) for url, target_path in targets]
             for f in as_completed(futures):
                 u, p = f.result()
                 results[u] = p

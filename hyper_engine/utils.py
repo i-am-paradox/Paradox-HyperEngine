@@ -46,11 +46,22 @@ def resolve_aria2c_binary() -> str | None:
     return None
 
 
+def _parse_non_negative_int(value: str | None) -> int:
+    """Parses a non-negative integer header value, returning 0 on missing/invalid values."""
+    if not value:
+        return 0
+    stripped = value.strip()
+    return int(stripped) if stripped.isdigit() else 0
+
+
 def probe_http_resource(
-    url: str, timeout: float = 10.0, custom_headers: dict | None = None
+    url: str,
+    timeout: float = 10.0,
+    custom_headers: dict | None = None,
+    verify_ssl: bool = True,
 ) -> tuple[int, bool, str]:
     """
-    Probes remote URL using HTTP HEAD.
+    Probes remote URL using HTTP HEAD (with Range GET fallback).
     Returns: (content_length, supports_ranges, final_url)
     """
     headers = {"User-Agent": "Mozilla/5.0 (compatible; Paradox-HyperEngine/1.0)"}
@@ -58,27 +69,57 @@ def probe_http_resource(
         headers.update(custom_headers)
 
     try:
-        r = requests.head(url, headers=headers, allow_redirects=True, timeout=timeout)
-        if r.status_code >= 400:
-            # Fallback to range GET if HEAD is forbidden/ignored by server
-            headers["Range"] = "bytes=0-0"
-            r = requests.get(
-                url, headers=headers, stream=True, allow_redirects=True, timeout=timeout
-            )
+        with requests.head(
+            url, headers=headers, allow_redirects=True, timeout=timeout, verify=verify_ssl
+        ) as head_resp:
+            status_code = head_resp.status_code
+            resp_headers = head_resp.headers
+            final_url = head_resp.url
+            used_range_get = False
 
-        content_length = int(r.headers.get("Content-Length", 0))
-        # If Content-Range is present, extract total size
-        if "Content-Range" in r.headers:
-            cr = r.headers["Content-Range"]
+            if status_code >= 400:
+                # Fallback to 1-byte Range GET if HEAD is forbidden/ignored by server
+                get_headers = {**headers, "Range": "bytes=0-0"}
+                with requests.get(
+                    url,
+                    headers=get_headers,
+                    stream=True,
+                    allow_redirects=True,
+                    timeout=timeout,
+                    verify=verify_ssl,
+                ) as get_resp:
+                    status_code = get_resp.status_code
+                    resp_headers = get_resp.headers
+                    final_url = get_resp.url
+                    used_range_get = True
+
+        if status_code >= 400:
+            return 0, False, final_url
+
+        content_length = _parse_non_negative_int(resp_headers.get("Content-Length"))
+        unknown_total = False
+
+        # If Content-Range is present, extract total size (e.g. "bytes 0-0/12345" or "bytes 0-0/*")
+        if "Content-Range" in resp_headers:
+            cr = resp_headers["Content-Range"]
             if "/" in cr:
                 total_part = cr.split("/")[-1].strip()
-                if total_part.isdigit():
+                if total_part == "*":
+                    content_length = 0
+                    unknown_total = True
+                elif total_part.isdigit():
                     content_length = int(total_part)
 
-        accept_ranges = (
-            r.headers.get("Accept-Ranges", "").lower() == "bytes" or "Content-Range" in r.headers
-        )
-        return content_length, accept_ranges, r.url
+        if used_range_get:
+            # Only trust range support if the server actually honored Range with 206 + known total
+            accept_ranges = (
+                status_code == 206 and "Content-Range" in resp_headers and not unknown_total
+            )
+        else:
+            accept_ranges = resp_headers.get("Accept-Ranges", "").lower() == "bytes" or (
+                "Content-Range" in resp_headers and not unknown_total
+            )
+        return content_length, accept_ranges, final_url
     except Exception:
         return 0, False, url
 
